@@ -1,0 +1,96 @@
+name: Build KaedeZip
+
+on:
+  push:
+    branches: [ main, master ]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  build-windows:
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: msys2 {0}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: msys2/setup-msys2@v2
+        with:
+          msystem: UCRT64
+          update: true
+          install: >-
+            mingw-w64-ucrt-x86_64-gcc
+            mingw-w64-ucrt-x86_64-cmake
+            mingw-w64-ucrt-x86_64-ninja
+            mingw-w64-ucrt-x86_64-pkgconf
+            mingw-w64-ucrt-x86_64-qt6-base
+            mingw-w64-ucrt-x86_64-libzip
+
+      - name: Configure & Build
+        run: |
+          cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
+          cmake --build build
+
+      - name: Run Unit Tests
+        run: ctest --test-dir build --output-on-failure
+
+      - name: Package Portable Windows App
+        run: |
+          mkdir -p dist/KaedeZip
+          cp build/KaedeZip.exe dist/KaedeZip/
+          windeployqt6 dist/KaedeZip/KaedeZip.exe
+          # Copy non-Qt runtime DLLs required by MinGW & libzip
+          ldd build/KaedeZip.exe | awk '/\/ucrt64\/bin\// {print $3}' | xargs -I{} cp -u {} dist/KaedeZip/
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: KaedeZip-windows-x64
+          path: dist/KaedeZip
+
+  build-macos:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Dependencies
+        run: brew install qt@6 libzip cmake ninja pkg-config
+
+      - name: Configure & Build
+        run: |
+          cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_PREFIX_PATH="$(brew --prefix qt@6)"
+          cmake --build build
+
+      - name: Run Unit Tests
+        run: ctest --test-dir build --output-on-failure
+
+      - name: Bundle Qt Frameworks
+        run: "$(brew --prefix qt@6)/bin/macdeployqt" build/KaedeZip.app
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: KaedeZip-macos
+          path: build/KaedeZip.app
+
+  build-linux:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential cmake ninja-build pkg-config qt6-base-dev libzip-dev
+
+      - name: Configure & Build
+        run: |
+          cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
+          cmake --build build
+
+      - name: Run Unit Tests
+        run: ctest --test-dir build --output-on-failure
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: KaedeZip-linux-x64
+          path: build/KaedeZip
